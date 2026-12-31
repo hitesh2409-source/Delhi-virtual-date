@@ -1,0 +1,185 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Our Delhi date</title>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#1d2145;color:#fff4e0;font:500 17px 'Baloo 2',system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:12px}svg{width:100%;border-radius:18px;display:block}
+h2{margin:12px 0 4px;font-weight:800}p{margin:4px 0;color:#ffd28a}
+button{font:inherit;border:0;border-radius:12px;padding:10px 14px;margin:4px 0;background:#fff4e0;color:#1d2145;width:100%;text-align:left}
+button.on{background:#f6a623}button:disabled{opacity:.4}small{opacity:.7}
+.row{display:flex;gap:6px}.row button:first-child{flex:1}.row button+button{width:52px;text-align:center}
+.walk{animation:walk 7s linear forwards}.enter{animation:enter 3s ease-in forwards}
+.bob{animation:bob .5s ease-in-out infinite alternate}.road{stroke-dasharray:30 20;animation:road .6s linear infinite}
+.lm{animation:lm 1.2s 2 alternate both}.lf{animation:lf 1.2s 2 alternate both}.heart{animation:up 2s ease-out infinite}
+.brake{animation:brake 1.6s ease-in-out infinite}
+@keyframes walk{from{transform:translateX(-120px)}to{transform:translateX(90px)}}
+@keyframes enter{to{transform:translate(115px,-6px) scale(.75);opacity:0}}
+@keyframes bob{to{transform:translateY(-4px)}}@keyframes road{to{stroke-dashoffset:50}}
+@keyframes lm{to{transform:translateX(17px)}}@keyframes lf{to{transform:translateX(-17px)}}
+@keyframes up{from{transform:translateY(20px);opacity:1}to{transform:translateY(-40px);opacity:0}}
+@keyframes brake{40%{transform:translateX(12px)}}
+#scene{position:relative}canvas{display:block;border-radius:14px}#hud b{position:absolute;right:10px;top:8px;max-width:65%;text-align:right;font-weight:800;text-shadow:2px 2px 0 #000}
+#map{position:absolute;left:10px;bottom:10px;width:66px;height:66px;border-radius:50%;border:3px solid #000;background:repeating-linear-gradient(90deg,#0000 0 18px,#aaa 18px 22px),repeating-linear-gradient(#3d5a45 0 18px,#aaa 18px 22px)}
+#map i{position:absolute;left:28px;top:28px;width:10px;height:10px;border-radius:50%;background:#ffd23f}#map.go{animation:pan 2s linear infinite}@keyframes pan{to{background-position:0 0,0 44px}}
+</style></head><body><main><div id="scene"></div><div id="ui"></div><small id="net">Connecting…</small></main>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const PLACES=['Connaught Place','Majnu ka Tila','Hauz Khas','Chanakyapuri'],FOOD=['Cute cafe',"McDonald's",'Street food'],
+KISS=['Deep kiss','Kiss on cheeks','Deep hug','French kiss'],
+STREET=['Gol gappe','Momos','Chaat','Chowmein','Chilli potato','Chilli paneer','Nothing'],
+MENU={'Cute cafe':[['Cappuccino',180],['Cold coffee',210],['Hot chocolate',220],['Peri peri fries',190],['Cheese garlic bread',230],['White sauce pasta',320],['Margherita pizza',350],['Brownie with ice cream',260]],
+"McDonald's":[['McAloo Tikki',79],['McVeggie',159],['McSpicy Paneer',225],['Signature 7 Veggies',205],['McCheese Veg',269],['McEgg',75],['McCheese Chicken',295],['McFlurry Oreo (small)',109],['Choco Crunch Cookie',99],['Fries',0],['Coke',0]]};
+
+/* ---------- 3D world ---------- */
+let G,cam,ren,sc3,key='',anim=[];
+const MAT={},mat=c=>MAT[c]||(MAT[c]=new THREE.MeshStandardMaterial({color:c,roughness:.75}));
+function M(g,c,x,y,z,p){const o=new THREE.Mesh(g,mat(c));o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;(p||G).add(o);return o}
+const box=(w,h,d,c,x,y,z,p)=>M(new THREE.BoxGeometry(w,h,d),c,x,y,z,p),
+ball=(r,c,x,y,z,p)=>M(new THREE.SphereGeometry(r,20,16),c,x,y,z,p),
+cap=(r,l,c,x,y,z,p)=>M(new THREE.CapsuleGeometry(r,l,6,12),c,x,y,z,p),
+grp=(x,y,z,p)=>{const g=new THREE.Group();g.position.set(x,y,z);(p||G).add(g);return g};
+function limb(p,x,y,r,a,b,c1,c2,end){const u=grp(x,y,0,p);cap(r,a-r,c1,0,-a/2,0,u);const l=grp(0,-a,0,u);cap(r*.82,b-r,c2,0,-b/2,0,l);end(l,-b);return{u,l}}
+function person(w,x,y,z,ry=0){const m=w=='m',g=grp(x,y,z),top=m?'#17171a':'#2a3a2e',pant=m?'#2f5f97':'#7f8187',skin='#bd825b',hair='#1a0f0b';g.rotation.y=ry;
+const t=cap(.2,.3,top,0,1.3,0,g);t.scale.set(m?1.2:1,1,.75);box(m?.36:.34,.18,.24,pant,0,.99,0,g);
+cap(.065,.08,skin,0,1.62,0,g);const h=grp(0,1.82,0,g);ball(.16,skin,0,0,0,h).scale.set(.95,1.12,.95);
+ball(.172,hair,0,.035,-.025,h).scale.set(1,1.05,1);if(!m){cap(.13,.3,hair,0,-.17,-.11,h).scale.z=.6;[-.16,.16].forEach(i=>ball(.025,'#e8bd4a',i,-.07,.02,h))}
+[-.055,.055].forEach(i=>{ball(.022,'#fff',i,.01,.145,h);ball(.012,'#24140c',i,.01,.165,h);box(.065,.012,.02,hair,i,.055,.15,h)});
+ball(.022,skin,0,-.035,.16,h);box(.07,.018,.02,m?'#86463b':'#b0404c',0,-.09,.14,h);
+if(m)for(let i=0;i<4;i++)ball(.012,'#999',0,1.45-i*.11,.16,g);else[-.21,-.15,-.09,.09,.15,.21].forEach(i=>ball(.022,'#e8bd4a',i,1.52-Math.abs(i)*.25,.13,g));
+const arm=s=>limb(g,s*(m?.29:.25),1.5,.065,.34,.32,top,top,(l,e)=>ball(.052,skin,0,e,0,l)),
+leg=s=>limb(g,s*.11,.98,.09,.48,.46,pant,pant,(l,e)=>box(.13,.08,.25,m?'#eee':'#3a2a26',0,e-.01,.05,l));
+return{g,h,L:arm(-1),R:arm(1),a:leg(-1),b:leg(1)}}
+const sit=p=>[p.a,p.b].forEach(l=>{l.u.rotation.x=-1.5;l.l.rotation.x=1.5});
+const pose=(a,x,z=0,e=0)=>{a.u.rotation.set(x,0,z);a.l.rotation.x=e};
+function city(place,move,night){const c=PLACES.indexOf(place);
+sc3.background=new THREE.Color(night?'#1b2150':['#f2a579','#9fd0ea','#f08a6a','#a9dcf0'][c]||'#9fd0ea');sc3.fog=new THREE.Fog(sc3.background,18,45);
+box(60,.1,90,c==2?'#587d52':'#77726c',0,-.06,0);box(5,.02,90,'#34343a',0,0,0);
+const things=[];for(let i=0;i<14;i++)for(const s of[-1,1]){const g=grp(s*6,0,i*5-20),j=i+(s>0);things.push(g);
+if(c==0){box(3,.8,4.6,'#f1ece0',0,3.4,0,g);[-1.8,-.6,.6,1.8].forEach(z=>M(new THREE.CylinderGeometry(.2,.2,3,12),'#ddd5c2',-s*1.3,1.5,z,g));box(2,3,4.6,'#cfc7b4',s*.6,1.5,0,g)}
+else if(c==1){box(3,2.5+j%3,4,['#b8473d','#e2b04a','#3f7f7a'][j%3],0,(2.5+j%3)/2,0,g);for(let k=0;k<8;k++)box(.3,.3,.03,['#3565c9','#fff','#d33','#2a9d57','#f2c230'][k%5],-s*(1+k*.45),3.6,0,g)}
+else if(c==2&&j%3==0){box(3,2,3,'#8a6552',0,1,0,g);ball(1.2,'#75533f',0,2,0,g)}
+else{M(new THREE.CylinderGeometry(.15,.2,2,8),'#5b3d2b',0,1,0,g);ball(1.3,'#2f7d4f',0,2.7,0,g);if(c==3&&j%2)box(2,2.5,3,'#efe6d8',s*3,1.25,0,g)}}
+if(c==2)box(9,.05,30,'#3f88a8',-14,.02,5);
+if(move)anim.push((t,dt)=>things.forEach(g=>{g.position.z-=dt*9;if(g.position.z<-20)g.position.z+=70}))}
+const wheel=(x,y,z,p,r=.3)=>{const w=M(new THREE.TorusGeometry(r,.11,10,24),'#161616',x,y,z,p);w.rotation.y=Math.PI/2};
+function hearts(){const h=[0,1,2,3].map(i=>ball(.07,'#ff4f81',0,0,0));anim.push(t=>h.forEach((o,i)=>{const k=(t*.5+i/4)%1;o.position.set(Math.sin(i*2.4+t)*.35,2.1+k,0);o.scale.setScalar(1-k)}))}
+let view3={p:[3,2.5,-4],l:[0,1,0]};
+const look=(p,l=[0,1.1,0])=>view3={p,l};
+function ride(){const a=S.acts||{},x=a.m||'',y=a.f||'',r=S.ride;city(S.place,true,S.trip=='home');
+if(r=='Activa'){const k=grp(0,0,0);box(.45,.4,1,'#b5263f',0,.55,-.35,k);box(.36,.1,1,'#141414',0,.79,-.2,k);box(.45,.08,.6,'#222',0,.35,.35,k);box(.5,.8,.15,'#b5263f',0,.75,.75,k);box(.75,.06,.06,'#222',0,1.22,.7,k);ball(.09,'#ffe9a0',0,1.08,.84,k);wheel(0,.3,.85,k);wheel(0,.3,-.75,k);
+const h=person('m',0,-.12,.12),s=person('f',0,-.1,-.4);[h,s].forEach(p=>{k.add(p.g);sit(p)});
+[h.L,h.R].forEach((q,i)=>pose(q,-1,i?.08:-.08,-.25));pose(s.L,-.3);pose(s.R,-.3);
+if(/one hand/.test(x)){pose(h.L,.6,-.1,.1);pose(s.L,-.9,0,-.2)}if(/thigh/.test(x))pose(h.L,.75,-.15);
+if(/thigh/.test(y))pose(s.R,-1,.1,-.3);if(/Hug/.test(y)){pose(s.L,-1.2,.25,-.7);pose(s.R,-1.2,-.25,-.7)}
+const brake=/Brake/.test(x);anim.push(t=>{const b=brake?Math.max(0,Math.sin(t*3))**6:0;k.rotation.x=b*.07;s.g.position.z=-.4+b*.14;s.g.rotation.x=b*.15;k.position.y=Math.sin(t*14)*.008});look([2.8,2,-1.8],[0,1,0])}
+else{const cabin=r=='Cab';if(cabin){box(1.8,.45,3,'#f2c230',0,.45,0);box(1.82,.12,3.02,'#161616',0,.66,0);box(1.7,.8,.15,'#161616',0,1,-.55);[-.9,.9].forEach(i=>[-1,1].forEach(z=>wheel(i,.3,z)))}
+else{box(4,.1,6,'#9aa0aa',0,.05,0);box(4,.8,.1,'#dfe3ea',0,.5,-.6);box(4,.4,.1,'#dfe3ea',0,2.6,-.6);[-2,-.7,.7,2].forEach(i=>box(.15,2.6,.1,'#dfe3ea',i,1.4,-.6));box(3.6,.12,.6,'#7a3fa0',0,.72,-.25)}
+const h=person('m',.3,-.1,-.15),s=person('f',-.3,-.1,-.15);sit(h);sit(s);[h.L,h.R,s.L,s.R].forEach(q=>pose(q,-.5,0,-.6));
+if(/hand/i.test(x)){pose(h.L,-.35,-.3,-.5);pose(s.R,-.35,.3,-.5)}if(/thigh/.test(x))pose(h.L,-.6,-.6,-.4);if(/thigh/.test(y))pose(s.R,-.6,.6,-.4);
+if(/Hug/.test(y)){s.g.rotation.y=.6;pose(s.L,-1.4,.5,-.8);pose(s.R,-1.3,.4,-.4)}
+if(/close/.test(x)){pose(h.L,-1,-1.1,-.6);anim.push(t=>s.g.position.x=-.3+Math.max(0,Math.sin(t*3))*.1)}look([1.2,2.2,3.6])}
+if(x||y)hearts()}
+function walk(inside){city(S.place,!inside,S.trip=='home');const h=person('m',.44,0,0),s=person('f',-.44,0,0);pose(h.L,0,-.27);pose(s.R,0,.27);
+anim.push(t=>{[h,s].forEach((p,i)=>{const w=Math.sin(t*6+i*.3)*.5;p.a.u.rotation.x=w;p.b.u.rotation.x=-w;p.a.l.rotation.x=Math.max(0,-w);p.b.l.rotation.x=Math.max(0,w)});h.R.u.rotation.x=s.L.u.rotation.x=Math.sin(t*6)*.3;
+if(inside)h.g.position.z=s.g.position.z=Math.min(3.4,t*1.2-1)});
+if(inside){const c=['#e7a6b0','#c8201f','#e2b04a'][FOOD.indexOf(S.food)];box(1.6,3.6,.3,c,-1.7,1.8,4);box(1.6,3.6,.3,c,1.7,1.8,4);box(5,1,.3,c,0,3.1,4);box(1.8,2.6,.1,'#3a2418',0,1.3,4.6)}look([1.5,2.4,-4])}
+function table(){const c=FOOD.indexOf(S.food);sc3.background=new THREE.Color(['#5a3947','#7c1f1c','#2b3050'][c]||'#333');sc3.fog=null;box(12,.1,12,'#8a6a4c',0,-.05,0);
+box(.9,.08,1,'#c98a4b',0,.95,0);box(.14,.9,.14,'#6d4424',0,.47,0);[-1,1].forEach(i=>{box(.55,.1,.55,'#4a2f1d',i*.85,.6,0);box(.1,.9,.55,'#4a2f1d',i*1.12,1,0)});
+[-.22,.22].forEach(i=>{M(new THREE.CylinderGeometry(.18,.14,.05,20),'#fff',i,1.02,0);ball(.09,'#e0912f',i,1.08,0).scale.y=.6;M(new THREE.CylinderGeometry(.06,.05,.18,12),'#8b2f2f',i,1.1,.3)});
+const h=person('m',.8,-.12,0,-Math.PI/2),s=person('f',-.8,-.12,0,Math.PI/2),b=S.step=='fed'?S.bite:null;sit(h);sit(s);
+[[h,'m'],[s,'f']].forEach(([p,w])=>{pose(p.L,-.6,0,-.9);pose(p.R,-.6,0,-.9);if(b)anim.push(t=>{const k=(Math.sin(t*2.5)+1)/2;b[w]=='feed'?pose(p.R,-1.2-k*.35,0,-.5+k*.5):pose(p.R,-.6-k*.4,w=='m'?-.1:.1,-.9-k*1.2)})});
+if(b)hearts();look([.3,2.1,3.1])}
+function kiss(k){city(S.place,false,true);const hug=k=='Deep hug',cheek=k=='Kiss on cheeks',h=person('m',.45,0,0,-Math.PI/2),s=person('f',-.45,0,0,cheek?.7:Math.PI/2);
+[h,s].forEach(p=>{pose(p.L,hug?-1.5:-.7,.25,hug?-1:-.8);pose(p.R,hug?-1.5:-.7,-.25,hug?-1:-.8)});
+anim.push(t=>{const d=(1-Math.cos(Math.min(t,2)*Math.PI/2))/2,x=.45-d*(hug?.27:.29);h.g.position.x=x;s.g.position.x=-x;h.h.rotation.z=hug?0:d*.25;s.h.rotation.z=hug||cheek?0:d*.25});hearts();look([0,1.9,2.7],[0,1.5,0])}
+function sceneKey(){return[S.step,S.place,S.ride,S.food,S.trip,S.kiss,JSON.stringify(S.acts),S.step=='fed'&&JSON.stringify(S.bite)].join()}
+function build(){const s=S.step;anim=[];G=new THREE.Group();sc3.add(G);
+if(s=='ride'||s=='q3b'||s=='q3a')ride();else if(s=='walk'||s=='out')walk(false);else if(s=='enter')walk(true);else if(['menu','street','bite','fed'].includes(s))table();else if(s=='kiss')kiss(S.kiss);
+else{city(S.place||PLACES[0],false,s=='end');const h=person('m',.45,0,0,Math.PI),f=person('f',-.45,0,0,Math.PI);if(s=='end'){f.g.position.z=1.5;anim.push(t=>pose(h.R,-2.6,.3+Math.sin(t*6)*.3))}look([0,2.3,-4])}}
+function lights(){sc3=new THREE.Scene();sc3.add(new THREE.HemisphereLight('#fff1dd','#4a4560',.85));const l=new THREE.DirectionalLight('#ffe2b8',.9);l.position.set(4,8,-5);l.castShadow=true;sc3.add(l)}
+function show(){if(!ren){$('scene').innerHTML='<div id="hud"><div id="map"><i></i></div><b id="where"></b></div>';ren=new THREE.WebGLRenderer({antialias:true});ren.shadowMap.enabled=true;ren.setPixelRatio(Math.min(devicePixelRatio,2));const w=$('scene').clientWidth;ren.setSize(w,w*.75);$('scene').prepend(ren.domElement);cam=new THREE.PerspectiveCamera(48,4/3,.1,100);lights();
+let prev=0,t=0;ren.setAnimationLoop(now=>{const dt=Math.min(.05,(now-prev)/1000);prev=now;t+=dt;const u=now-start;anim.forEach(f=>f(u/1000,dt));cam.position.set(...view3.p);cam.position.x+=Math.sin(t*.3)*.35;cam.lookAt(...view3.l);ren.render(sc3,cam)})}
+const k=sceneKey();if(k==key)return;key=k;if(G){sc3.remove(G);G.traverse(o=>o.geometry&&o.geometry.dispose())}start=performance.now();build();
+$('where').textContent=(S.step=='end'?'Home safe 💛':['menu','street','bite','fed'].includes(S.step)?S.items||S.food:S.trip=='home'?'Heading home':S.place||'New Delhi');$('map').className=['ride','q3a','q3b'].includes(S.step)?'go':''}
+let start=0;
+
+/* ---------- rules (run on the room creator's phone) ---------- */
+const fresh=h=>({host:h,step:'wait',n:0,ans:{},visited:[],done:[],cart:{},msg:''});
+const other=w=>w=='m'?'f':'m';
+function view(w){const s=S.step,l=a=>a.map(v=>[v,v]);
+const activa=S.ride=='Activa';
+const V={q1:['Where to go?',l(PLACES)],q2:['How to go?',[['Cab','Cab'],['Metro','Metro'],['Activa','Personal Activa']]],
+q3a:['Wanna execute something? 😏',l(['Yes','No'])],
+q3b:['What to do?',S.yes&&S.yes[w]=='Yes'?l(w=='m'?(activa?['Brake suddenly to feel her touch your back','Hold her hand while riding, one hand on the handle','Put your hand on her thigh']:['Pull her close when it brakes','Hold her hand','Put your hand on her thigh']):['Put your hand on his thigh',activa?'Hug him tightly from the back':'Hug him tightly']):[]],
+ride:['Enjoy the ride',[['ok','We’ve reached']]],walk:['Walking hand in hand',[['ok','Let’s eat']]],
+q4:['Where to have food?',l(FOOD.filter(f=>!S.visited.includes(f)).concat(S.visited.length?['Done eating']:[]))],
+enter:['Let’s go in',[['ok','Sit down']]],street:['What will you have?',l(STREET)],
+bite:['Your food is here! First bite?',[['self','Have it myself'],['feed','Feed my partner']]],
+fed:['Yummm!',[['ok','Continue']]],out:['That was lovely',[['ok','Where next?']]],
+q5:['Wanna do something in the corner?',l(['Yes','No'])],
+kissq:['Pick one together',l(KISS.filter(k=>!S.done.includes(k)).concat(S.done.length?['Done']:[]))],
+kiss:['💞',[['ok','Continue']]],end:['The date is over',[['restart','Restart the date']]],menu:[S.food+' menu',[]],wait:['Waiting for your partner…',[]]};
+return V[s]}
+function go(s){S.step=s;S.ans={};S.n++}
+function home(){S.trip='home';S.acts={};go('q3a')}
+function leave(){S.visited.push(S.food);go('out')}
+function act(w,v){
+if(S.step=='menu'){const i=+v.slice(4);
+ if(/^(add|sub):/.test(v)&&MENU[S.food][i]){S.cart[i]=Math.max(0,(S.cart[i]||0)+(v[0]=='a'?1:-1));if(!S.cart[i])delete S.cart[i];S.ans={};return}
+ if(v=='order'&&!Object.keys(S.cart).length||v=='exit'&&!S.orders||!['order','exit'].includes(v))return;
+ S.ans[w]=v;if(S.ans.m!=S.ans.f)return;
+ if(v=='exit')return leave();
+ S.items=Object.entries(S.cart).map(([i,q])=>q+'× '+MENU[S.food][i][0]).join(', ');S.orders++;return go('bite')}
+if(!view(w)[1].some(o=>o[0]==v))return;
+S.msg='';S.ans[w]=v;const s=S.step;
+if(v=='restart'){S=Object.assign(fresh(S.host),{n:S.n});return go('q1')}
+if(s=='kissq'&&v=='Done')return home();
+const need=s=='q3b'?['m','f'].filter(p=>S.yes[p]=='Yes'):['m','f'];
+if(need.some(p=>!S.ans[p]))return;
+const {m,f}=S.ans;
+if(['q1','q2','q4','kissq'].includes(s)&&m!=f){S.msg=`He picked ${m}, she picked ${f}. Agree on one!`;S.ans={};return}
+if(s=='q1'){S.place=m;go('q2')}
+else if(s=='q2'){S.ride=m;S.trip='out';S.acts={};go('q3a')}
+else if(s=='q3a'){S.yes={m,f};go(m=='Yes'||f=='Yes'?'q3b':'ride')}
+else if(s=='q3b'){S.acts={m,f};go('ride')}
+else if(s=='ride')go(S.trip=='out'?'walk':'end')
+else if(s=='walk'||s=='out')go('q4')
+else if(s=='q4'){if(m=='Done eating')return go('q5');S.food=m;S.items='';S.cart={};S.orders=0;go('enter')}
+else if(s=='enter')go(S.food=='Street food'?'street':'menu')
+else if(s=='street'){const got=[m,f].filter(x=>x!='Nothing');if(!got.length)return leave();S.items=got.join(' + ');go('bite')}
+else if(s=='bite'){S.bite={m,f};go('fed')}
+else if(s=='fed'){S.cart={};go(S.food=='Street food'?'street':'menu')}
+else if(s=='q5'){if(m=='Yes'&&f=='Yes')go('kissq');else home()}
+else if(s=='kissq'){S.kiss=m;S.done.push(m);go('kiss')}
+else if(s=='kiss')go('kissq')}
+
+/* ---------- screen + network ---------- */
+const $=id=>document.getElementById(id);let S,me,isHost,code=new URLSearchParams(location.search).get('r'),client;
+const btn=(v,t,on,off)=>`<button data-v="${v}" class="${on?'on':''}" ${off?'disabled':''}>${t}</button>`;
+function draw(){if(!S)return;me=isHost?S.host:other(S.host);
+show();
+const [q,o]=view(me),mine=S.ans[me];let h=`<h2>${q}</h2><p>${S.msg||''}</p><small>You are ${me=='m'?'him':'her'}</small>`;
+if(S.step=='wait')h+=`<p>Send this link to your partner:</p><button data-v="copy">Copy invite link</button><small>${location.href}</small>`;
+if(S.step=='menu'){let total=0;h+=MENU[S.food].map(([n,p],i)=>{const c=S.cart[i]||0;total+=c*p;return `<div class="row">${btn('add:'+i,`${n} ${p?'₹'+p:''} ${c?'× '+c:''}`,c)}${btn('sub:'+i,'−',0,!c)}</div>`}).join('');
+ h+=`<p>Total of priced items: ₹${total}</p>`+btn('order','Place order (both tap)',mine=='order',!total&&!Object.keys(S.cart).length)+(S.orders?btn('exit','Exit (both tap)',mine=='exit'):'');
+ if(S.ans[other(me)])h+=`<p>Partner tapped ${S.ans[other(me)]}</p>`}
+else{h+=o.map(([v,t])=>btn(v,t,mine==v)).join('');
+ if(S.step!='wait'&&(mine||!o.length))h+=`<p>Waiting for your partner…</p>`;else if(S.ans[other(me)])h+='<p>Your partner has chosen.</p>'}
+$('ui').innerHTML=h}
+const send=(t,d,retain)=>client.publish('ourdate/'+code+'/'+t,JSON.stringify(d),{qos:1,retain});
+function sync(){localStorage.setItem('date_'+code,JSON.stringify(S));send('s',S,true);draw()}
+function connect(){client=mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+client.on('connect',()=>{$('net').textContent='Connected';client.subscribe('ourdate/'+code+'/'+(isHost?'a':'s'),{qos:1},()=>isHost?sync():send('a',{hello:1}))});
+client.on('offline',()=>$('net').textContent='Offline, reconnecting…');
+client.on('message',(t,b)=>{const d=JSON.parse(b);
+if(!isHost){S=d;return draw()}
+if(d.hello){if(S.step=='wait')go('q1')}else if(d.n==S.n)act(other(S.host),d.v);sync()})}
+$('ui').onclick=e=>{const b=e.target.closest('button');if(!b)return;const v=b.dataset.v;
+if(v=='copy')return navigator.clipboard.writeText(location.href).then(()=>b.textContent='Link copied');
+if(isHost){act(me,v);sync()}else send('a',{n:S.n,v})};
+if(code){const saved=localStorage.getItem('date_'+code);isHost=!!saved;if(saved){S=JSON.parse(saved);draw()}connect()}
+else{S=fresh('m');show();S=null;$('net').textContent='';
+$('ui').innerHTML='<h2>Our Delhi date</h2><p>Who are you?</p>'+btn('m','I’m him')+btn('f','I’m her');
+const start=$('ui').onclick;$('ui').onclick=e=>{const w=e.target.dataset.v;if(!w)return;code=Math.random().toString(36).slice(2,10);history.replaceState(0,'','?r='+code);isHost=true;S=fresh(w);$('ui').onclick=start;draw();connect()}}
+</script></body></html>
