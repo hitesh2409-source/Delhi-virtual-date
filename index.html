@@ -59,12 +59,26 @@ const at=o=>o.getWorldPosition(new THREE.Vector3());
 function aim(bone,child,dir){bone.updateWorldMatrix(true,true);const q=new THREE.Quaternion().setFromUnitVectors(at(child).sub(at(bone)).normalize(),dir.clone().normalize()),w=bone.getWorldQuaternion(new THREE.Quaternion()),p=bone.parent.getWorldQuaternion(new THREE.Quaternion());bone.quaternion.copy(p.invert().multiply(q.multiply(w)));bone.updateWorldMatrix(false,true)}
 function dress(p,w){p.g.traverse(o=>{if(o.isMesh)o.visible=false});const m=THREE.SkeletonUtils.clone(MODELS[w]),B={};
 m.traverse(o=>{if(o.isBone)B[o.name.replace(/^mixamorig\d*:?/,'')]=o;if(o.isMesh){o.frustumCulled=false;o.castShadow=true;}});
+const fingers=rig(m,B);
 m.scale.setScalar(1.05);B.LeftArm.scale.setScalar(1.18);B.RightArm.scale.setScalar(1.18);p.g.add(m);m.updateWorldMatrix(true,true);const hip=p.g.worldToLocal(at(B.Hips));m.position.set(-hip.x,.99-hip.y,-hip.z);
-if(w=='f'){m.updateWorldMatrix(true,true);[[.05,1.43,.088],[.09,1.415,.09],[.13,1.4,.086]].forEach(v=>[-1,1].forEach(i=>{const k=ball(.014,'#e8bd4a',0,0,0,p.g);k.position.copy(p.g.worldToLocal(m.localToWorld(new THREE.Vector3(i*v[0],v[1],v[2]))));(B.Spine2||B.Spine1).attach(k)}))}skins.push({p,B})}
-function follow({p,B}){p.g.updateWorldMatrix(true,true);
+if(w=='f'){m.updateWorldMatrix(true,true);
+m.traverse(o=>{if(o.isMesh&&/Hair|Eyelashes/.test(o.name)){const h=o.material=o.material.clone();h.transparent=false;h.depthWrite=true;h.alphaTest=.2;h.side=THREE.DoubleSide;h.color.set('#4a352a')}});
+// longer dark hair: a cap over the head and a fall down the back
+const hair=(geo,x,y,z,sx,sy,sz,tilt=0)=>{const k=M(geo,'#1c100b',x,y,z,m);k.scale.set(sx,sy,sz);k.rotation.x=tilt;m.updateWorldMatrix(true,true);B.Head.attach(k)};
+hair(new THREE.SphereGeometry(1,28,18,0,Math.PI*2,0,Math.PI*.52),0,1.655,.005,.104,.108,.128,-.5);
+hair(new THREE.CapsuleGeometry(1,2.2,8,16),0,1.555,-.082,.085,.068,.045,.08);
+[-1,1].forEach(i=>hair(new THREE.CapsuleGeometry(1,5,6,10),i*.088,1.585,-.015,.024,.022,.032));[[.05,1.43,.088],[.09,1.415,.09],[.13,1.4,.086]].forEach(v=>[-1,1].forEach(i=>{const k=ball(.014,'#e8bd4a',0,0,0,p.g);k.position.copy(p.g.worldToLocal(m.localToWorld(new THREE.Vector3(i*v[0],v[1],v[2]))));(B.Spine2||B.Spine1).attach(k)}))}fingers.forEach(f=>curl(f,1));skins.push({p,B,fingers})}
+// finger joints: find each bend axis while the model is still in its T-pose
+function rig(m,B){m.updateWorldMatrix(true,true);const out=[];['Left','Right'].forEach(side=>['Thumb','Index','Middle','Ring','Pinky'].forEach((n,i)=>[1,2,3].forEach(j=>{const b=B[side+'Hand'+n+j],c=B[side+'Hand'+n+(j+1)];if(!b||!c)return;
+const axis=at(c).sub(at(b)).normalize().cross(new THREE.Vector3(0,-1,0)).normalize().applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()).invert());
+out.push({b,axis,side,rest:b.quaternion.clone(),bend:n=='Thumb'?[.1,.25,.3][j-1]:[.3,.5,.35][j-1]+i*.05})})));return out}
+const curl=(f,k)=>f.b.quaternion.copy(f.rest).multiply(new THREE.Quaternion().setFromAxisAngle(f.axis,f.bend*k));
+function follow({p,B,fingers}){p.g.updateWorldMatrix(true,true);
 [[p.a,'Right'],[p.b,'Left']].forEach(([l,n])=>{const k=at(l.l),foot=l.l.localToWorld(new THREE.Vector3(0,-.46,0));aim(B[n+'UpLeg'],B[n+'Leg'],k.clone().sub(at(l.u)));aim(B[n+'Leg'],B[n+'Foot'],foot.sub(k))});
 [[p.L,'Right'],[p.R,'Left']].forEach(([a,n])=>{const U=B[n+'Arm'],F=B[n+'ForeArm'],H=B[n+'Hand'];U.updateWorldMatrix(true,true);const sh=at(U),x=sh.distanceTo(at(F)),y=at(F).distanceTo(at(H)),hand=a.l.localToWorld(new THREE.Vector3(0,-.32,0)),v=hand.clone().sub(sh),d=Math.max(.05,Math.min(x+y-.001,v.length()));v.normalize();
-const pole=at(a.l).sub(sh);pole.addScaledVector(v,-pole.dot(v)).normalize();const c=Math.max(-1,Math.min(1,(x*x+d*d-y*y)/(2*x*d)));aim(U,F,v.clone().multiplyScalar(c).addScaledVector(pole,Math.sqrt(1-c*c)));aim(F,H,hand.sub(at(F)))})}
+const pole=at(a.l).sub(sh);pole.addScaledVector(v,-pole.dot(v)).normalize();const c=Math.max(-1,Math.min(1,(x*x+d*d-y*y)/(2*x*d)));aim(U,F,v.clone().multiplyScalar(c).addScaledVector(pole,Math.sqrt(1-c*c)));aim(F,H,hand.sub(at(F)))});
+const palm=a=>a.l.localToWorld(new THREE.Vector3(0,-.32,0));
+[[p.L,'Right'],[p.R,'Left']].forEach(([a,n])=>{const me=palm(a),near=skins.some(o=>o.p!==p&&[o.p.L,o.p.R].some(b=>palm(b).distanceTo(me)<.12));fingers.forEach(f=>f.side==n&&curl(f,near?1.7:1))})}
 function loadModels(){if(!THREE.GLTFLoader)return;['m','f'].forEach(w=>new THREE.GLTFLoader().load(w=='m'?'male.glb':'female.glb',g=>{MODELS[w]=g.scene;key='';if(ren){const keep=S;if(!S)S=fresh('m');show();S=keep}}))}
 const sit=p=>[p.a,p.b].forEach(l=>{l.u.rotation.x=-1.5;l.l.rotation.x=1.5});
 const pose=(a,x,z=0,e=0)=>{a.u.rotation.set(x,0,z);a.l.rotation.x=e};
